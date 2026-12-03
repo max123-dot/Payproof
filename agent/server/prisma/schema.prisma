@@ -1,0 +1,141 @@
+// PayProof Phase One data model.
+//
+// Conventions:
+// - UUID primary keys (no sequential IDs leak record counts or invite enumeration).
+// - Every foreign key is indexed; every uniqueness rule is a database constraint.
+// - Timestamps are UTC (Prisma DateTime maps to PostgreSQL `timestamp(3)`).
+//
+// The datasource URL is supplied by prisma.config.ts so that no credential is
+// ever committed to the schema file.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum VerificationStatus {
+  NOT_STARTED
+  PENDING
+  VERIFIED
+  REJECTED
+  REQUIRES_REVIEW
+}
+
+enum ActivityType {
+  USER_REGISTERED
+  USER_LOGGED_IN
+  USER_LOGIN_FAILED
+  USER_LOGGED_OUT
+  USER_PROFILE_UPDATED
+  BUSINESS_CREATED
+  BUSINESS_UPDATED
+  PASSWORD_CHANGED
+  PASSWORD_RESET_REQUESTED
+  PASSWORD_RESET_COMPLETED
+  SESSION_REVOKED
+}
+
+model User {
+  id                String   @id @default(uuid()) @db.Uuid
+  email             String   @unique
+  passwordHash      String
+  fullName          String
+  passwordChangedAt DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  sessions             Session[]
+  passwordResetTokens  PasswordResetToken[]
+  memberships          BusinessMember[]
+  activities           ActivityEvent[]
+}
+
+model Session {
+  id         String   @id @default(uuid()) @db.Uuid
+  tokenHash  String   @unique
+  userId     String   @db.Uuid
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+  // Absolute expiry (createdAt + 7 days). Idle expiry is enforced in code from
+  // lastUsedAt (24 hours) and is not stored twice.
+  expiresAt  DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  tokenHash String    @unique
+  userId    String    @db.Uuid
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Business {
+  id                 String             @id @default(uuid()) @db.Uuid
+  name               String
+  slug               String             @unique
+  description        String?
+  website            String?
+  contactEmail       String?
+  verificationStatus VerificationStatus @default(NOT_STARTED)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  members    BusinessMember[]
+  activities ActivityEvent[]
+
+  @@index([verificationStatus])
+}
+
+model BusinessMember {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  businessId String   @db.Uuid
+  role       Role     @default(MEMBER)
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId, role])
+  @@index([userId])
+}
+
+model ActivityEvent {
+  id         String       @id @default(uuid()) @db.Uuid
+  userId     String       @db.Uuid
+  businessId String?      @db.Uuid
+  type       ActivityType
+  summary    String
+  ip         String?
+  createdAt  DateTime     @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([businessId, createdAt])
+}
