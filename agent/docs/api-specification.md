@@ -1,4 +1,4 @@
-# API specification — PayProof Phase One
+# API specification — PayProof Phase One & Two
 
 Base path **`/api/v1`**. JSON in/out. UTF-8. Dates ISO-8601 UTC. UUID identifiers.
 
@@ -20,6 +20,9 @@ Base path **`/api/v1`**. JSON in/out. UTF-8. Dates ISO-8601 UTC. UUID identifier
 `PAYLOAD_TOO_LARGE` 413 · `UNSUPPORTED_MEDIA_TYPE` 415 · `UNAUTHENTICATED` 401 ·
 `INVALID_CREDENTIALS` 401 · `INVALID_PASSWORD` 400 · `INVALID_RESET_TOKEN` 400 ·
 `FORBIDDEN` 403 · `NOT_FOUND` 404 · `CONFLICT` 409 · `RATE_LIMITED` 429 (`Retry-After`) ·
+`WALLET_CHALLENGE_USED` 409 · `WALLET_CHALLENGE_EXPIRED` 422 · `WALLET_ALREADY_LINKED` 409 ·
+`INVOICE_IMMUTABLE` 409 · `INVOICE_INVALID_STATE` 409 · `INVOICE_DUPLICATE_PAYMENT` 409 ·
+`INVOICE_RECIPIENT_UNAVAILABLE` 409 · `PAYMENT_ALREADY_RECORDED` 409 ·
 `CSRF_INVALID` 403 · `ORIGIN_NOT_ALLOWED` 403 · `SERVICE_UNAVAILABLE` 503 ·
 `INTERNAL_ERROR` 500. Internal messages are never returned. `correlationId` also returns as
 `x-request-id`. No stack traces.
@@ -153,15 +156,18 @@ verification API.
 
 ### `GET /dashboard` _(auth; `Cache-Control: no-store`)_
 
-Everything is read from PostgreSQL. `wallets`/`invoices` are honest **counts of zero**;
-nothing is fabricated.
+Everything is read from PostgreSQL. `wallets` counts active (non-revoked) wallet links and
+`invoices` counts invoices for the scoped business; nothing is fabricated.
+
+Optional query `businessId` scopes the response to one membership. A business the caller does
+not belong to returns `404 NOT_FOUND`, never `403`, so existence is not disclosed.
 
 ```jsonc
 {
   "data": {
     "user": { "id": "…", "email": "…", "fullName": "…", "createdAt": "…", "updatedAt": "…" },
     "business": { /* BusinessDto */ } | null,
-    "stats": { "wallets": 0, "invoices": 0, "members": 1 },
+    "stats": { "wallets": 1, "invoices": 3, "members": 1 },
     "profileCompletion": { "completed": 2, "total": 4, "percent": 50, "missing": ["website", "contactEmail"] },
     "recentActivity": [ { "id": "…", "type": "USER_LOGGED_IN", "summary": "Signed in",
                           "businessId": null, "createdAt": "…" } ],   // ≤ 8, user-scoped
@@ -169,6 +175,102 @@ nothing is fabricated.
   }
 }
 ```
+
+---
+
+## Phase Two — wallets _(auth; CSRF on mutations; membership-first)_
+
+Every path carries `:businessId`; a non-member always receives `404 NOT_FOUND`. Addresses are
+normalized with EIP-55; the server stores the lowercase form for lookups. No private key,
+seed phrase, or signing key is ever requested, stored, or logged.
+
+`WalletDto { id, addressChecksum, chainId, status, verifiedAt, revokedAt, createdAt }`
+`status ∈ ACTIVE | REVOKED`
+
+| Method | Path                                         | Notes                                                                                                                                                                                                                                                                                          |
+| ------ | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/businesses/:businessId/wallets/challenges` | `{ address, chainId }`. `chainId` must be in `WALLET_ALLOWED_CHAIN_IDS` → `201 { challengeId, message, expiresAt }`. Stores only a SHA-256 nonce digest; TTL `WALLET_CHALLENGE_TTL_SECONDS`.                                                                                                   |
+| POST   | `/businesses/:businessId/wallets/verify`     | `{ challengeId, message, signature }`. Re-verifies every SIWE field, consumes the challenge atomically **before** creating the wallet → `201 WalletDto`. Replay → `409 WALLET_CHALLENGE_USED`; expired → `422 WALLET_CHALLENGE_EXPIRED`; address already linked → `409 WALLET_ALREADY_LINKED`. |
+| GET    | `/businesses/:businessId/wallets`            | `page`,`limit` → `200` + meta. Active and revoked links are listed; `status` distinguishes them.                                                                                                                                                                                               |
+| DELETE | `/businesses/:businessId/wallets/:walletId`  | Soft revoke → `200 WalletDto` with `status: REVOKED`. Revoked links cannot be reused for new invoices.                                                                                                                                                                                         |
+
+Dedicated limiter: `RATE_LIMIT_WALLET_CHALLENGE_MAX` per client for challenge creation and
+`RATE_LIMIT_WALLET_VERIFY_MAX` for verification.
+
+---
+
+## Phase Two — invoices _(auth; CSRF on mutations; membership-first)_
+
+`InvoiceDto { id, publicId, status, description, customerName, customerEmail, chainId,
+tokenAddress, tokenSymbol, tokenDecimals, amountBaseUnits, contentHash, hashVersion, createdAt,
+expiresAt, txHash, paidAt, confirmations, verificationUrl }`
+`status ∈ PENDING | PAID | EXPIRED | CANCELLED` (`DRAFT` is not used: creation issues directly).
+
+| Method | Path                                                 | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------ | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/businesses/:businessId/invoices`                   | `{ merchantWalletId, description, amountBaseUnits, customerName?, customerEmail?, expiresInDays? }` → `201 InvoiceDto`. `amountBaseUnits` is a positive base-10 integer string in token base units; zero, negative, decimals, exponents, signs and leading zeros are rejected. Wallet must be an active link of this business and chain. Content is frozen and hashed (RFC 8785 + SHA-256, `hashVersion: 1`). A second `PENDING` invoice with the same recipient, chain, token contract, and exact amount → `409 INVOICE_DUPLICATE_PAYMENT`; a partial unique index enforces this even under concurrent creation. |
+| GET    | `/businesses/:businessId/invoices`                   | `page`,`limit`,`status?` → `200` + meta.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| GET    | `/businesses/:businessId/invoices/:invoiceId`        | → `200 InvoiceDetailDto` = `InvoiceDto` + `events[]` + `transactions[]` (chain evidence).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| POST   | `/businesses/:businessId/invoices/:invoiceId/cancel` | `PENDING` → `CANCELLED`, appends an event. Second cancel or any non-PENDING state → `409 INVOICE_INVALID_STATE`. Immutable content edits → `409 INVOICE_IMMUTABLE`.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+
+Invoices are created `PENDING`; there is no separate `issue` flag or endpoint. The server
+applies `INVOICE_DEFAULT_EXPIRY_DAYS` when `expiresInDays` is omitted. `PAID` is set **only**
+by the payment watcher from confirmed on-chain evidence — never by submission, by the client,
+or by any HTTP endpoint. Dedicated limiter: `RATE_LIMIT_INVOICE_CREATE_MAX`.
+
+### Chain transaction evidence
+
+`ChainTransactionDto { id, chainId, txHash, logIndex, fromAddress, toAddress, amountBaseUnits,
+blockNumber, confirmations, state, observedAt, confirmedAt }`
+`state ∈ SUBMITTED | CONFIRMED | FAILED | REORGED`. `blockNumber` is a decimal string.
+
+---
+
+## Phase Two — public verification _(anonymous)_
+
+### `GET /public/network`
+
+Serves non-secret network metadata so the SPA never hardcodes QDay values.
+`{ chainId, chainName, rpcUrl, explorerUrl, tokenAddress, tokenSymbol, tokenDecimals,
+confirmationsRequired }`. `Cache-Control: public, max-age=300`.
+
+### `GET /public/invoices/:publicId`
+
+Allow-listed payload only (design §4.3): `{ publicId, status, amountBaseUnits, tokenSymbol,
+tokenDecimals, chainId, recipientAddress, contentHash, issuer: { businessName }, createdAt,
+expiresAt, paidAt, txHash }`. `recipientAddress` is the EIP-55 address frozen on the invoice's
+original verified wallet, so a revoked-and-relinked wallet cannot redirect an already-issued
+invoice; if that wallet is not on the invoice chain the endpoint fails closed with
+`409 INVOICE_RECIPIENT_UNAVAILABLE`. Customer name/email, internal IDs, membership data, the
+internal wallet ID, description, and `hashVersion` are **never** serialized. Unknown or
+malformed identifiers return `404 NOT_FOUND` / `422 VALIDATION_ERROR`. Two dedicated limiters
+apply: per IP (`RATE_LIMIT_PUBLIC_VERIFY_MAX`) and per public ID
+(`RATE_LIMIT_PUBLIC_VERIFY_ID_MAX`).
+
+---
+
+## Payment watcher _(separate read-only process)_
+
+`npm run worker:payments -w server` starts the watcher only when `QDAY_WATCHER_ENABLED=true`;
+otherwise it logs that it is disabled and exits. It issues read calls only (`eth_chainId`,
+`eth_blockNumber`, `eth_getBlockByNumber`, `eth_getLogs`, `eth_getTransactionReceipt`,
+`eth_call`, `eth_getCode`) and never signs or sends transactions.
+
+Startup verification refuses to process events unless the RPC reports `QDAY_CHAIN_ID`, the
+configured token address has contract code, and `symbol()`/`decimals()` match
+`QDAY_TOKEN_SYMBOL`/`QDAY_TOKEN_DECIMALS`. Transfers are matched by recipient wallet, token,
+exact base-unit amount, and open `PENDING` state. Matching is deliberately fail-closed: a
+transfer must match exactly **one** open invoice. Zero matches or multiple matches are written
+to `UnmatchedTransfer` (`reason: NO_MATCH | AMBIGUOUS`, unique on
+`(chainId, txHash, logIndex)`, with candidate invoice IDs for review) and are never assigned
+automatically — not even if a later scan would make the match unique. A transfer is recorded as
+`SUBMITTED` first; the invoice becomes `PAID` only after `QDAY_CONFIRMATIONS_REQUIRED`
+confirmations. Duplicate `(chainId, txHash, logIndex)` observations are idempotent. Reorged
+blocks revert `PAID` to `PENDING` and append `PAYMENT_REORG_REVIEW`; an observed transfer keeps
+its original invoice link and is never re-derived on rescan. Overdue invoices with an
+unconfirmed transfer stay `PENDING` for review; other overdue invoices become `EXPIRED`.
+Expired or cancelled invoices can never be marked `PAID`. RPC failures are retried with
+backoff and never change invoice state.
 
 ---
 

@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import {
   ROLE_LABELS,
   VERIFICATION_LABELS,
+  type InvoiceStatus,
   type Role,
   type VerificationStatus,
 } from "@payproof/shared";
@@ -45,4 +46,24 @@ export function RoleBadge({ role }: { role: Role }) {
 
 export function NeutralBadge({ children }: { children: ReactNode }) {
   return <Pill className="border-line-strong bg-surface-sunken text-muted">{children}</Pill>;
+}
+
+const invoiceStyles: Record<InvoiceStatus, string> = {
+  DRAFT: "border-line-strong bg-surface-sunken text-muted",
+  PENDING: "border-warning/25 bg-warning-soft text-warning",
+  PAID: "border-success/25 bg-success-soft text-success",
+  EXPIRED: "border-line-strong bg-surface-sunken text-muted",
+  CANCELLED: "border-danger/25 bg-danger-soft text-danger",
+};
+
+const invoiceLabels: Record<InvoiceStatus, string> = {
+  DRAFT: "Draft",
+  PENDING: "Awaiting payment",
+  PAID: "Paid",
+  EXPIRED: "Expired",
+  CANCELLED: "Cancelled",
+};
+
+export function InvoiceStatusBadge({ status }: { status: InvoiceStatus }) {
+  return <Pill className={invoiceStyles[status]}>{invoiceLabels[status]}</Pill>;
 }

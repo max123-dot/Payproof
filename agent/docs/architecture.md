@@ -52,6 +52,12 @@ src/modules/<name>/<name>.routes.ts       Express router, thin
 src/modules/<name>/<name>.service.ts      use-cases + Prisma, explicit field picking
 src/modules/businesses/businesses.authorization.ts
 src/modules/activity/activity.service.ts  security event trail
+src/modules/wallets/                      SIWE challenge/verify, list, soft revoke
+src/modules/invoices/                     frozen content, hash, lifecycle, chain evidence
+src/modules/public-invoices/              allow-listed anonymous verification
+src/modules/public-config/                non-secret QDay network metadata
+src/modules/payments/                     read-only QDay watcher + system jobs
+src/modules/payments/payments.worker.ts   separate `worker:payments` entry
 ```
 
 ### Auth (`modules/auth`)
@@ -133,8 +139,10 @@ tokens**. Password-reset tokens are never logged; the dev mailer writes them onl
 
 Fixed-window, bounded `Map`, expired-key pruning, insertion-order eviction, `Retry-After`.
 Per-IP and per-account on auth endpoints; global per-IP on `/api/v1`; health exempt; login
-success resets the account counter. **Single-process in Phase One**; multi-node deployments
-must back this with Redis. (Documented, not silently skipped.)
+success resets the account counter. Phase Two adds dedicated buckets for wallet challenges,
+wallet verification, invoice creation, and public verification (per IP **and** per public ID).
+**Single-process**; multi-node deployments must back this with Redis. (Documented, not
+silently skipped.)
 
 ## 3. `@payproof/client`
 
@@ -155,6 +163,10 @@ resolvers against the **same** shared schemas.
 /app/business/team   read-only members
 /app/account         profile
 /app/security        change password + active sessions
+/app/wallets         link / list / revoke merchant wallets
+/app/invoices        list + create invoices
+/app/invoices/:id    invoice detail, events, chain evidence
+/verify/:publicId    anonymous allow-listed verification
 *                    404
 ```
 
@@ -180,7 +192,11 @@ no fake numbers, no mocked data).
 **Server** — Vitest + Supertest against a real `payproof_test` database; committed migrations
 applied in `globalSetup`; `fileParallelism: false`; tables truncated per test; rate limits
 reset; CSRF flow exercised end-to-end; reset tokens read from the dev outbox. Suites: health,
-auth, csrf, businesses, dashboard, password-reset, users.
+auth, csrf, businesses, dashboard, password-reset, users, wallets, invoices, public invoices,
+public config, hardening (dedicated limiters), and the payment watcher with a fake chain
+(confirmations, reorgs, failed receipts, duplicates, RPC failures, config mismatch, expiry,
+ambiguity, cursor). An opt-in `payments.live.test.ts` reads the real QDay testnet only when
+`QDAY_LIVE_TEST=1`.
 
 **Client** — Vitest + React Testing Library + jsdom; `@testing-library/jest-dom`; mocked
 network at the module boundary; accessible queries; `userEvent`. Suites: Button, format,
@@ -203,8 +219,9 @@ Single API process in Phase One; move rate limiting to Redis and sessions remain
 
 - Team invitation / role-change / removal endpoints are **not** implemented (read-only team
   listing); recorded as Phase Two.
-- Wallets, invoices, QDay settlement, signed invoices, public verification, card data,
-  blockchain code are **not** implemented; `wallets`/`invoices` dashboard stats are honest
-  counts of zero.
+- The payment watcher is read-only and testnet-only; it never signs, sends, or holds funds.
+  It is disabled unless `QDAY_WATCHER_ENABLED=true` and refuses to run if the RPC chain ID or
+  token metadata disagrees with configuration.
+- No smart contracts are deployed; no card data is handled; no funds move.
 - Rate limiting is in-process.
 - `verificationStatus` is not client-writable and is always `NOT_STARTED`.

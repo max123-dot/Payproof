@@ -19,11 +19,12 @@ const businessSelect = {
 } as const;
 
 /**
- * Every value in this response is read from PostgreSQL. Wallets and invoices
- * are not implemented in Phase One, so their counts are real counts of zero
- * rows — not fabricated figures and not placeholder strings.
+ * Every value in this response is read from PostgreSQL. When `businessId` is
+ * supplied the caller must be a member of that business; the response is
+ * scoped to it. Without one, the caller's oldest membership is used, matching
+ * the Phase One single-business experience.
  */
-export async function getDashboard(userId: string): Promise<DashboardDto> {
+export async function getDashboard(userId: string, businessId?: string): Promise<DashboardDto> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -38,16 +39,26 @@ export async function getDashboard(userId: string): Promise<DashboardDto> {
   if (!user) throw AppError.unauthenticated();
 
   const membership = await prisma.businessMember.findFirst({
-    where: { userId },
+    where: businessId ? { userId, businessId } : { userId },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     select: { role: true, business: { select: businessSelect } },
   });
+  // Membership-first: never reveal whether a business the caller cannot see
+  // exists. An unknown or foreign business is indistinguishable from missing.
+  if (businessId && !membership) throw AppError.notFound("Business not found.");
 
   const business = membership ? toBusinessDto(membership.business, membership.role) : null;
 
-  const [members, recentActivity, activeSessions] = await Promise.all([
-    membership
-      ? prisma.businessMember.count({ where: { businessId: membership.business.id } })
+  const scopedBusinessId = membership?.business.id ?? null;
+  const [members, wallets, invoices, recentActivity, activeSessions] = await Promise.all([
+    scopedBusinessId
+      ? prisma.businessMember.count({ where: { businessId: scopedBusinessId } })
+      : Promise.resolve(0),
+    scopedBusinessId
+      ? prisma.wallet.count({ where: { businessId: scopedBusinessId, revokedAt: null } })
+      : Promise.resolve(0),
+    scopedBusinessId
+      ? prisma.invoice.count({ where: { businessId: scopedBusinessId } })
       : Promise.resolve(0),
     prisma.activityEvent.findMany({
       where: { userId },
@@ -68,8 +79,8 @@ export async function getDashboard(userId: string): Promise<DashboardDto> {
     user: toUserDto(user),
     business,
     stats: {
-      wallets: 0,
-      invoices: 0,
+      wallets,
+      invoices,
       members,
     },
     profileCompletion: computeProfileCompletion(business),

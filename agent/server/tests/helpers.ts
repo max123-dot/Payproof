@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import request from "supertest";
 import { createApp } from "../src/app.js";
+import { env } from "../src/config/env.js";
 import { prisma } from "../src/database/prisma.js";
 import { resetRateLimits } from "../src/lib/rate-limit.js";
 
@@ -96,9 +97,20 @@ export async function signedInUser(
   return { agent, credentials };
 }
 
+/**
+ * Truncates every application table between tests. Refuses to run against a
+ * database whose name does not end in `_test`: this is destructive and must
+ * never touch development or production data.
+ */
 export async function resetDatabase(): Promise<void> {
+  const databaseName = new URL(env.DATABASE_URL).pathname.replace(/^\//, "");
+  if (!databaseName.endsWith("_test")) {
+    throw new Error(
+      `Refusing to truncate "${databaseName}": resetDatabase only runs against a *_test database.`,
+    );
+  }
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "ActivityEvent", "BusinessMember", "Business", "PasswordResetToken", "Session", "User" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "UnmatchedTransfer", "ChainTransaction", "PaymentWatcherCursor", "InvoiceEvent", "Invoice", "WalletChallenge", "Wallet", "ActivityEvent", "BusinessMember", "Business", "PasswordResetToken", "Session", "User" RESTART IDENTITY CASCADE',
   );
   resetRateLimits();
 }

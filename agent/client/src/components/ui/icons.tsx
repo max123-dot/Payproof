@@ -133,3 +133,33 @@ export function AlertIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function WalletIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-9Z" />
+      <path d="M4 8h16" />
+      <path d="M15.5 12.5h2.5" />
+    </svg>
+  );
+}
+
+export function InvoiceIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 3h9l4 4v14H6V3Z" />
+      <path d="M15 3v4h4" />
+      <path d="M9 12h6M9 16h6" />
+    </svg>
+  );
+}
+
+export function ExternalLinkIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M14 4h6v6" />
+      <path d="M20 4 10.5 13.5" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}

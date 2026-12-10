@@ -2,14 +2,20 @@ import cookieParser from "cookie-parser";
 import express, { type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
 import { env } from "./config/env.js";
+import { isShuttingDown } from "./lifecycle.js";
 import { apiRateLimit } from "./lib/rate-limit.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { businessesRouter } from "./modules/businesses/businesses.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
 import { healthRouter } from "./modules/health/health.routes.js";
+import { invoicesRouter } from "./modules/invoices/invoices.routes.js";
+import { publicConfigRouter } from "./modules/public-config/public-config.routes.js";
+import { publicInvoicesRouter } from "./modules/public-invoices/public-invoices.routes.js";
 import { usersRouter } from "./modules/users/users.routes.js";
+import { walletsRouter } from "./modules/wallets/wallets.routes.js";
 import { csrfProtection } from "./middleware/csrf.js";
 import { errorHandler, notFoundHandler } from "./middleware/error-handler.js";
+import { AppError } from "./lib/errors.js";
 import { requestContext } from "./middleware/request-context.js";
 import { requestLogger } from "./middleware/request-logger.js";
 
@@ -48,6 +54,17 @@ export function createApp(): express.Express {
   app.use(requestContext);
   app.use(requestLogger);
 
+  // Once shutdown starts, refuse new work so no handler can reach Prisma after
+  // the pool has been disconnected.
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    if (isShuttingDown()) {
+      res.setHeader("Connection", "close");
+      next(new AppError(503, "SERVICE_UNAVAILABLE", "Server is shutting down."));
+      return;
+    }
+    next();
+  });
+
   app.use(express.json({ limit: "100kb", strict: true }));
   app.use(cookieParser());
 
@@ -61,7 +78,17 @@ export function createApp(): express.Express {
   app.use("/api/v1", healthRouter);
 
   app.use("/api/v1", apiRateLimit, csrfProtection);
-  app.use("/api/v1", authRouter, usersRouter, businessesRouter, dashboardRouter);
+  app.use(
+    "/api/v1",
+    authRouter,
+    usersRouter,
+    businessesRouter,
+    dashboardRouter,
+    walletsRouter,
+    invoicesRouter,
+    publicInvoicesRouter,
+    publicConfigRouter,
+  );
 
   app.use(notFoundHandler);
   app.use(errorHandler);

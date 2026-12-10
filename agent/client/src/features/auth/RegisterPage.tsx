@@ -52,13 +52,19 @@ export default function RegisterPage() {
   if (registered) {
     return (
       <AuthShell
-        eyebrow="Account created"
-        title="Check your details and sign in"
-        description="Your account is ready. Sign in with the email and password you just chose."
+        eyebrow="Registration received"
+        title="Next step: sign in"
+        description="Use the email and password for this account. If you already had a PayProof account, use its existing password or reset it."
         footer={
-          <Link to="/login" className="font-medium text-accent hover:underline">
-            Go to sign in
-          </Link>
+          <span className="space-x-2">
+            <Link to="/login" className="font-medium text-accent hover:underline">
+              Go to sign in
+            </Link>
+            <span aria-hidden="true">·</span>
+            <Link to="/forgot-password" className="font-medium text-accent hover:underline">
+              Reset password
+            </Link>
+          </span>
         }
       >
         <Alert tone="success" title="Registration received">

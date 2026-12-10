@@ -8,11 +8,12 @@ import { UsersIcon } from "@/components/ui/icons";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { formatDate, initials } from "@/lib/format";
 import { errorMessage } from "@/lib/form-errors";
-import { useBusinessMembers, usePrimaryBusiness } from "./queries";
+import { useSelectedBusiness } from "./business-context";
+import { useBusinessMembers } from "./queries";
 
 export default function TeamPage() {
   const { user } = useAuth();
-  const businessQuery = usePrimaryBusiness();
+  const businessQuery = useSelectedBusiness();
   const membersQuery = useBusinessMembers(businessQuery.data?.id);
 
   if (businessQuery.isPending) {

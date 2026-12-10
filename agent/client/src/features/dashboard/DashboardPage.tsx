@@ -8,6 +8,7 @@ import { SkeletonCard } from "@/components/ui/Skeleton";
 import { VerificationBadge } from "@/components/ui/Badge";
 import { ArrowRightIcon, BuildingIcon, PlusIcon, ShieldIcon } from "@/components/ui/icons";
 import { useAuth } from "@/features/auth/AuthProvider";
+import { useBusinessSelection } from "@/features/businesses/business-context";
 import { CreateBusinessForm } from "@/features/businesses/CreateBusinessForm";
 import { formatRelative, firstName } from "@/lib/format";
 import { errorMessage } from "@/lib/form-errors";
@@ -15,7 +16,8 @@ import { useDashboard } from "./queries";
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const dashboardQuery = useDashboard();
+  const { selectedBusinessId } = useBusinessSelection();
+  const dashboardQuery = useDashboard(selectedBusinessId);
 
   if (dashboardQuery.isPending) {
     return (
@@ -81,12 +83,14 @@ export default function DashboardPage() {
         <StatCard
           label="Wallets"
           value={dashboard.stats.wallets}
-          note="Wallet registration ships in Phase Two."
+          note={
+            business ? `Active links for ${business.name}.` : "Create a business to link a wallet."
+          }
         />
         <StatCard
           label="Invoices"
           value={dashboard.stats.invoices}
-          note="Invoicing ships in Phase Two."
+          note={business ? `Issued by ${business.name}.` : "Create a business to issue invoices."}
         />
         <StatCard
           label="Team members"

@@ -72,6 +72,66 @@ const envSchema = z
     RATE_LIMIT_PASSWORD_RESET_MAX: z.coerce.number().int().min(1).max(1_000).default(5),
     RATE_LIMIT_CSRF_MAX: z.coerce.number().int().min(1).max(10_000).default(60),
     RATE_LIMIT_API_MAX: z.coerce.number().int().min(1).max(100_000).default(300),
+
+    // Phase Two. All values have safe, non-secret defaults so a developer can
+    // run the suite without QDay credentials. Network configuration lives here
+    // and nowhere else: the server, watcher, and public config endpoint all read
+    // these values.
+    WALLET_ALLOWED_CHAIN_IDS: z
+      .string()
+      .regex(/^\d+(,\d+)*$/, "WALLET_ALLOWED_CHAIN_IDS must be comma-separated chain IDs")
+      .default("44005"),
+    WALLET_CHALLENGE_TTL_SECONDS: z.coerce.number().int().min(60).max(3_600).default(300),
+    WALLET_CHALLENGE_RETENTION_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+    INVOICE_DEFAULT_EXPIRY_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+
+    // QDay Aevum testnet (verified live: eth_chainId 0xabe5, token tUSD8, 6dp).
+    QDAY_CHAIN_ID: z.coerce.number().int().min(1).max(2_147_483_647).default(44005),
+    QDAY_CHAIN_NAME: z.string().min(1).max(64).default("QDay Aevum Testnet"),
+    QDAY_RPC_URL: z
+      .string()
+      .url("QDAY_RPC_URL must be a valid URL")
+      .default("https://rpc-test.qday.info"),
+    QDAY_EXPLORER_URL: z
+      .string()
+      .url("QDAY_EXPLORER_URL must be a valid URL")
+      .default("https://explorer-test.qday.info"),
+    QDAY_TOKEN_ADDRESS: z
+      .string()
+      .regex(/^0x[0-9a-fA-F]{40}$/, "QDAY_TOKEN_ADDRESS must be an EVM address")
+      .default("0x456569838f1d43009A91ebA4263147Afd7233483"),
+    QDAY_TOKEN_SYMBOL: z.string().min(1).max(16).default("tUSD8"),
+    QDAY_TOKEN_DECIMALS: z.coerce.number().int().min(0).max(36).default(6),
+
+    // Read-only payment watcher. Disabled by default so development and CI
+    // never touch a public RPC unless explicitly asked to.
+    QDAY_WATCHER_ENABLED: booleanString.default(false),
+    QDAY_WATCHER_POLL_INTERVAL_MS: z.coerce.number().int().min(1_000).max(300_000).default(15_000),
+    QDAY_WATCHER_START_LOOKBACK_BLOCKS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(1_000_000)
+      .default(5_000),
+    QDAY_WATCHER_REORG_WINDOW_BLOCKS: z.coerce.number().int().min(1).max(10_000).default(64),
+    QDAY_CONFIRMATIONS_REQUIRED: z.coerce.number().int().min(1).max(1_000).default(12),
+
+    // System jobs (expiry + wallet-challenge retention). The HTTP app never
+    // starts them; only server.ts does, so tests cannot leak timers.
+    INVOICE_EXPIRY_JOB_ENABLED: booleanString.default(true),
+    INVOICE_EXPIRY_JOB_INTERVAL_MS: z.coerce
+      .number()
+      .int()
+      .min(5_000)
+      .max(3_600_000)
+      .default(60_000),
+
+    // Dedicated Phase Two limiters (M7).
+    RATE_LIMIT_WALLET_CHALLENGE_MAX: z.coerce.number().int().min(1).max(1_000).default(10),
+    RATE_LIMIT_WALLET_VERIFY_MAX: z.coerce.number().int().min(1).max(1_000).default(20),
+    RATE_LIMIT_INVOICE_CREATE_MAX: z.coerce.number().int().min(1).max(10_000).default(60),
+    RATE_LIMIT_PUBLIC_VERIFY_MAX: z.coerce.number().int().min(1).max(10_000).default(60),
+    RATE_LIMIT_PUBLIC_VERIFY_ID_MAX: z.coerce.number().int().min(1).max(1_000).default(10),
   })
   .superRefine((value, ctx) => {
     if (value.NODE_ENV === "production") {

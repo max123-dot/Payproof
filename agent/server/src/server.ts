@@ -2,44 +2,25 @@ import { createServer } from "node:http";
 import process from "node:process";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
-import { prisma } from "./database/prisma.js";
+import { disconnectPrisma } from "./database/prisma.js";
+import { createServerLifecycle } from "./lifecycle.js";
 import { logger } from "./lib/logger.js";
+import { startSystemJobs } from "./modules/payments/payments.service.js";
 
-const app = createApp();
-const server = createServer(app);
+const server = createServer(createApp());
 
-server.listen(env.PORT, () => {
-  logger.info({ port: env.PORT, environment: env.NODE_ENV }, "PayProof API listening");
+const lifecycle = createServerLifecycle({
+  server,
+  port: env.PORT,
+  logger,
+  startJobs: () => (env.INVOICE_EXPIRY_JOB_ENABLED ? () => startSystemJobs().stop() : null),
+  disconnect: disconnectPrisma,
+  exit: (code) => process.exit(code),
 });
 
-let shuttingDown = false;
-
-async function shutdown(signal: string): Promise<void> {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  logger.info({ signal }, "Shutting down");
-
-  server.close(async (closeError) => {
-    if (closeError) {
-      logger.error({ err: closeError }, "HTTP server did not close cleanly");
-    }
-    try {
-      await prisma.$disconnect();
-    } catch (error) {
-      logger.error({ err: error }, "Prisma disconnect failed");
-    }
-    process.exit(closeError ? 1 : 0);
-  });
-
-  // Never hang forever waiting for in-flight connections.
-  setTimeout(() => {
-    logger.error("Forced shutdown after 10s timeout");
-    process.exit(1);
-  }, 10_000).unref();
-}
-
-process.on("SIGINT", () => void shutdown("SIGINT"));
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
+process.on("SIGINT", () => void lifecycle.shutdown("SIGINT", 0));
+process.on("SIGTERM", () => void lifecycle.shutdown("SIGTERM", 0));
+process.on("SIGHUP", () => void lifecycle.shutdown("SIGHUP", 0));
 
 process.on("unhandledRejection", (reason) => {
   logger.error({ err: reason }, "Unhandled promise rejection");
@@ -47,5 +28,7 @@ process.on("unhandledRejection", (reason) => {
 
 process.on("uncaughtException", (error) => {
   logger.fatal({ err: error }, "Uncaught exception");
-  void shutdown("uncaughtException");
+  void lifecycle.shutdown("uncaughtException", 1);
 });
+
+lifecycle.listen();

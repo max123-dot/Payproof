@@ -46,6 +46,48 @@ enum ActivityType {
   SESSION_REVOKED
 }
 
+// Phase Two lifecycle. `PAID` is not reachable from any Phase Two endpoint:
+// only the (future) payment watcher may set it from verified chain evidence.
+enum InvoiceStatus {
+  DRAFT
+  PENDING
+  PAID
+  EXPIRED
+  CANCELLED
+}
+
+enum InvoiceEventType {
+  CREATED
+  ISSUED
+  CANCELLED
+  EXPIRED
+  PAYMENT_SUBMITTED
+  PAYMENT_CONFIRMED
+  PAYMENT_REORG_REVIEW
+}
+
+enum InvoiceEventActorType {
+  USER
+  SYSTEM
+}
+
+enum ChainTransactionState {
+  SUBMITTED
+  CONFIRMED
+  FAILED
+  REORGED
+}
+
+/**
+ * Why an observed transfer could not be attached to exactly one invoice.
+ * Both values are terminal for automatic matching: a transfer recorded here
+ * must never be assigned to an invoice without operator review.
+ */
+enum UnmatchedTransferReason {
+  NO_MATCH
+  AMBIGUOUS
+}
+
 model User {
   id                String   @id @default(uuid()) @db.Uuid
   email             String   @unique
@@ -55,10 +97,14 @@ model User {
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
-  sessions             Session[]
-  passwordResetTokens  PasswordResetToken[]
-  memberships          BusinessMember[]
-  activities           ActivityEvent[]
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  memberships         BusinessMember[]
+  activities          ActivityEvent[]
+  walletChallenges    WalletChallenge[]
+  wallets             Wallet[]
+  invoices            Invoice[]
+  invoiceEvents       InvoiceEvent[]
 }
 
 model Session {
@@ -103,8 +149,13 @@ model Business {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  members    BusinessMember[]
-  activities ActivityEvent[]
+  members          BusinessMember[]
+  activities       ActivityEvent[]
+  wallets          Wallet[]
+  // Challenges are scoped to a business so a signature for one tenant cannot
+  // be replayed against another.
+  walletChallenges WalletChallenge[]
+  invoices         Invoice[]
 
   @@index([verificationStatus])
 }
@@ -138,4 +189,200 @@ model ActivityEvent {
 
   @@index([userId, createdAt])
   @@index([businessId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Phase Two: wallets, challenges, invoices.
+//
+// Design: docs/PHASE_TWO_ARCHITECTURE.md. Additive only — no Phase One model,
+// field, or constraint is altered.
+// ---------------------------------------------------------------------------
+
+model Wallet {
+  id              String    @id @default(uuid()) @db.Uuid
+  businessId      String    @db.Uuid
+  /// Lowercase form used for lookups and for the partial unique index.
+  addressLower    String
+  /// EIP-55 checksum form returned to clients.
+  addressChecksum String
+  chainId         Int
+  verifiedAt      DateTime  @default(now())
+  /// Null means active. Revocation is soft: the link is history, not deleted.
+  revokedAt       DateTime?
+  createdByUserId String    @db.Uuid
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business   Business          @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  createdBy  User              @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  challenges WalletChallenge[]
+  invoices   Invoice[]
+
+  @@index([businessId, revokedAt])
+  @@index([createdByUserId])
+  @@index([chainId, addressLower])
+}
+
+model WalletChallenge {
+  id              String    @id @default(uuid()) @db.Uuid
+  businessId      String    @db.Uuid
+  userId          String    @db.Uuid
+  /// Set only when the challenge has been consumed successfully.
+  walletId        String?   @db.Uuid
+  addressLower    String
+  addressChecksum String
+  chainId         Int
+  /// Only the SHA-256 digest of the nonce is persisted. The nonce itself is
+  /// part of the SIWE message, which the client echoes back for verification.
+  nonceHash       String    @unique
+  issuedAt        DateTime  @default(now())
+  expiresAt       DateTime
+  usedAt          DateTime?
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wallet   Wallet?  @relation(fields: [walletId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, userId, expiresAt])
+  @@index([userId])
+}
+
+model Invoice {
+  id                   String        @id @default(uuid()) @db.Uuid
+  /// Unguessable public identifier (32 random bytes, base64url).
+  publicId             String        @unique
+  businessId           String        @db.Uuid
+  merchantWalletId     String        @db.Uuid
+  /**
+   * Lowercase copy of the wallet address at issue time. The wallet row is
+   * immutable, so this cannot drift; it exists so PostgreSQL can enforce the
+   * "one simultaneously payable invoice per recipient/chain/token/amount" rule
+   * (a partial unique index cannot join to Wallet).
+   * The enforcing index is `Invoice_pending_payment_key`, created by hand in
+   * migration 20261210050113. Prisma cannot express partial/expression indexes,
+   * so keep it out of future `migrate dev` diffs.
+   */
+  merchantAddressLower String
+  createdByUserId      String        @db.Uuid
+  customerName         String?
+  customerEmail        String?
+  description          String
+  chainId              Int
+  /// Token address is nullable and unset until QDay publishes tUSD8 details.
+  tokenAddress         String?
+  tokenSymbol          String
+  tokenDecimals        Int
+  /// Positive base-10 integer string in the token's smallest unit. Never a float.
+  amountBaseUnits      String
+  status               InvoiceStatus @default(PENDING)
+  expiresAt            DateTime
+  /// Set only by the future payment watcher from verified chain evidence.
+  txHash               String?
+  paidAt               DateTime?
+  payerAddress         String?
+  confirmations        Int           @default(0)
+  contentHash          String
+  hashVersion          Int           @default(1)
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+
+  business       Business           @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  merchantWallet Wallet             @relation(fields: [merchantWalletId], references: [id], onDelete: Restrict)
+  createdBy      User               @relation(fields: [createdByUserId], references: [id], onDelete: Restrict)
+  events         InvoiceEvent[]
+  transactions   ChainTransaction[]
+
+  @@index([businessId, status, createdAt])
+  @@index([businessId, expiresAt])
+  @@index([merchantWalletId])
+  @@index([merchantAddressLower])
+  @@index([createdByUserId])
+}
+
+model InvoiceEvent {
+  id          String                @id @default(uuid()) @db.Uuid
+  invoiceId   String                @db.Uuid
+  type        InvoiceEventType
+  actorType   InvoiceEventActorType
+  actorUserId String?               @db.Uuid
+  /// Small, non-PII context (for example a confirmation count).
+  metadata    Json?
+  createdAt   DateTime              @default(now())
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  actor   User?   @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// M6: read-only QDay payment watcher evidence.
+// ---------------------------------------------------------------------------
+
+model ChainTransaction {
+  id              String                @id @default(uuid()) @db.Uuid
+  invoiceId       String                @db.Uuid
+  chainId         Int
+  txHash          String
+  logIndex        Int
+  fromAddress     String
+  toAddress       String
+  amountBaseUnits String
+  blockNumber     BigInt
+  blockHash       String
+  confirmations   Int                   @default(0)
+  /// Only CONFIRMED may drive an invoice to PAID.
+  state           ChainTransactionState @default(SUBMITTED)
+  observedAt      DateTime              @default(now())
+  confirmedAt     DateTime?
+  updatedAt       DateTime              @updatedAt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([invoiceId, state])
+  @@index([chainId, blockNumber])
+}
+
+model PaymentWatcherCursor {
+  id                     String   @id @default(uuid()) @db.Uuid
+  chainId                Int      @unique
+  lastProcessedBlock     BigInt
+  lastProcessedBlockHash String?
+  updatedAt              DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// Durable evidence for transfers the watcher could not safely attach to one
+// invoice. A unique `(chainId, txHash, logIndex)` key makes repeated scans
+// idempotent: the same on-chain log can never create two rows.
+//
+// These rows are an operator queue; no automatic process may resolve them into
+// a payment. `candidateInvoiceIds` records the internal invoices that were
+// plausible at observation time (never exposed publicly).
+// ---------------------------------------------------------------------------
+
+model UnmatchedTransfer {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  chainId             Int
+  tokenAddress        String
+  txHash              String
+  logIndex            Int
+  fromAddress         String
+  toAddress           String
+  amountBaseUnits     String
+  blockNumber         BigInt
+  blockHash           String
+  reason              UnmatchedTransferReason
+  candidateInvoiceIds String[]                @default([])
+  /// First observation. `lastObservedAt` advances on every re-scan.
+  observedAt          DateTime                @default(now())
+  lastObservedAt      DateTime                @default(now()) @updatedAt
+  resolvedAt          DateTime?
+  resolutionNote      String?
+
+  @@unique([chainId, txHash, logIndex])
+  @@index([reason, resolvedAt])
+  @@index([toAddress, amountBaseUnits])
+  @@index([chainId, blockNumber])
 }

@@ -65,7 +65,7 @@ describe("registration", () => {
     expect(second.status).toBe(201);
     expect(second.body).toEqual({ data: { message: expect.any(String) } });
     expect(second.body.data.message).toBe(
-      "Registration received. You can now sign in with your email and password.",
+      "Registration received. If this email is new, sign in with the password you chose. If you already had an account, use your existing password or reset it.",
     );
     expect(await prisma.user.count({ where: { email: credentials.email } })).toBe(1);
   });

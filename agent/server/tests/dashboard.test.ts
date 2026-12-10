@@ -58,3 +58,34 @@ describe("dashboard", () => {
     expect(response.body.error.code).toBe("UNAUTHENTICATED");
   });
 });
+
+describe("dashboard business scoping", () => {
+  it("scopes wallet and invoice counts to the requested business", async () => {
+    const { signedInUser } = await import("./helpers.js");
+    const { createBusinessFor, createInvoiceFor, linkWallet, newAccount } =
+      await import("./phase-two-helpers.js");
+
+    const { agent, credentials } = await signedInUser();
+    const business = await createBusinessFor(agent, credentials.csrf);
+    const wallet = await linkWallet(agent, credentials.csrf, business.id, newAccount());
+    await createInvoiceFor(agent, credentials.csrf, business.id, wallet.id);
+
+    const response = await agent.get(`${API}/dashboard?businessId=${business.id}`).expect(200);
+    expect(response.body.data.business.id).toBe(business.id);
+    expect(response.body.data.stats).toMatchObject({ wallets: 1, invoices: 1, members: 1 });
+  });
+
+  it("returns 404 for a business the caller does not belong to", async () => {
+    const { signedInUser } = await import("./helpers.js");
+    const { createBusinessFor } = await import("./phase-two-helpers.js");
+
+    const owner = await signedInUser();
+    const ownerBusiness = await createBusinessFor(owner.agent, owner.credentials.csrf);
+
+    const outsider = await signedInUser();
+    const response = await outsider.agent.get(`${API}/dashboard?businessId=${ownerBusiness.id}`);
+
+    expect(response.status).toBe(404);
+    expect(response.body.error.code).toBe("NOT_FOUND");
+  });
+});

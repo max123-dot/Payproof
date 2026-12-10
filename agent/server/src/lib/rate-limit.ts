@@ -86,6 +86,15 @@ export const limiters = {
     env.RATE_LIMIT_WINDOW_MS,
   ),
   api: new RateLimiter(env.RATE_LIMIT_API_MAX, env.RATE_LIMIT_WINDOW_MS, 20_000),
+  walletChallenge: new RateLimiter(env.RATE_LIMIT_WALLET_CHALLENGE_MAX, env.RATE_LIMIT_WINDOW_MS),
+  walletVerify: new RateLimiter(env.RATE_LIMIT_WALLET_VERIFY_MAX, env.RATE_LIMIT_WINDOW_MS),
+  invoiceCreate: new RateLimiter(env.RATE_LIMIT_INVOICE_CREATE_MAX, env.RATE_LIMIT_WINDOW_MS),
+  publicVerify: new RateLimiter(env.RATE_LIMIT_PUBLIC_VERIFY_MAX, env.RATE_LIMIT_WINDOW_MS, 50_000),
+  publicVerifyId: new RateLimiter(
+    env.RATE_LIMIT_PUBLIC_VERIFY_ID_MAX,
+    env.RATE_LIMIT_WINDOW_MS,
+    50_000,
+  ),
 };
 
 export function enforceRateLimit(limiter: RateLimiter, key: string): void {
@@ -112,4 +121,18 @@ export function resetRateLimits(): void {
 export function apiRateLimit(req: Request, _res: Response, next: NextFunction): void {
   enforceRateLimit(limiters.api, clientIp(req));
   next();
+}
+
+/**
+ * Named-limiter middleware for Phase Two routes. The key function decides the
+ * bucket (per IP for most routes, per public identifier for verification).
+ */
+export function rateLimit(
+  limiter: RateLimiter,
+  key: (req: Request) => string,
+): (req: Request, res: Response, next: NextFunction) => void {
+  return (req, _res, next) => {
+    enforceRateLimit(limiter, key(req));
+    next();
+  };
 }

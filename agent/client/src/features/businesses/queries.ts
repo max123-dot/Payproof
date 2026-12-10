@@ -18,17 +18,6 @@ export function useBusinesses(page = 1, limit = 20) {
   });
 }
 
-/** Phase One's UI manages the earliest business the user belongs to. */
-export function usePrimaryBusiness() {
-  return useQuery({
-    queryKey: ["businesses", { page: 1, limit: 1 }],
-    queryFn: async () => {
-      const result = await apiRequest<BusinessDto[]>("/businesses?page=1&limit=1");
-      return result.data[0] ?? null;
-    },
-  });
-}
-
 export function useBusiness(businessId: string | undefined) {
   return useQuery({
     queryKey: ["business", businessId],

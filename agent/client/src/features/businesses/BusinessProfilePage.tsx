@@ -10,10 +10,10 @@ import { BUSINESS_EDIT_ROLES } from "@payproof/shared";
 import { CreateBusinessForm } from "@/features/businesses/CreateBusinessForm";
 import { formatDate } from "@/lib/format";
 import { errorMessage } from "@/lib/form-errors";
-import { usePrimaryBusiness } from "./queries";
+import { useSelectedBusiness } from "./business-context";
 
 export default function BusinessProfilePage() {
-  const businessQuery = usePrimaryBusiness();
+  const businessQuery = useSelectedBusiness();
 
   if (businessQuery.isPending) {
     return (

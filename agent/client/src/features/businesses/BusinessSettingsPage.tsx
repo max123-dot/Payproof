@@ -12,10 +12,11 @@ import { useToast } from "@/components/ui/Toast";
 import { BUSINESS_EDIT_ROLES } from "@payproof/shared";
 import { applyApiFieldErrors, correlationIdOf, errorMessage } from "@/lib/form-errors";
 import { businessFormSchema, toBusinessPayload, type BusinessFormValues } from "./form-schemas";
-import { usePrimaryBusiness, useUpdateBusiness } from "./queries";
+import { useSelectedBusiness } from "./business-context";
+import { useUpdateBusiness } from "./queries";
 
 export default function BusinessSettingsPage() {
-  const businessQuery = usePrimaryBusiness();
+  const businessQuery = useSelectedBusiness();
   const business = businessQuery.data;
   const updateBusiness = useUpdateBusiness(business?.id);
   const { notify } = useToast();

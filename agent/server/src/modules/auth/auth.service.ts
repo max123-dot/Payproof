@@ -24,8 +24,12 @@ import { SESSION_ABSOLUTE_MS, authenticatedUserSelect } from "../../middleware/a
 import { toSessionDto, toUserDto } from "../../utils/mappers.js";
 import { recordActivity } from "../activity/activity.service.js";
 
+/**
+ * Deliberately identical for new and existing emails (SECURITY.md §2.2), so the
+ * wording must not promise that this attempt created or changed the account.
+ */
 export const REGISTRATION_MESSAGE =
-  "Registration received. You can now sign in with your email and password.";
+  "Registration received. If this email is new, sign in with the password you chose. If you already had an account, use your existing password or reset it.";
 export const PASSWORD_RESET_REQUEST_MESSAGE =
   "If an account exists for that email, a reset link has been sent.";
 

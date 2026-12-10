@@ -8,13 +8,16 @@ import {
   BuildingIcon,
   CloseIcon,
   DashboardIcon,
+  InvoiceIcon,
   LogOutIcon,
   MenuIcon,
   ShieldIcon,
   UserIcon,
   UsersIcon,
+  WalletIcon,
 } from "@/components/ui/icons";
 import { useAuth } from "@/features/auth/AuthProvider";
+import { useBusinessSelection } from "@/features/businesses/business-context";
 
 interface NavItem {
   to: string;
@@ -27,6 +30,8 @@ const navigation: NavItem[] = [
   { to: "/app", label: "Dashboard", icon: DashboardIcon, end: true },
   { to: "/app/business", label: "Business profile", icon: BuildingIcon },
   { to: "/app/business/team", label: "Team", icon: UsersIcon },
+  { to: "/app/wallets", label: "Wallets", icon: WalletIcon },
+  { to: "/app/invoices", label: "Invoices", icon: InvoiceIcon },
   { to: "/app/account", label: "Account", icon: UserIcon },
   { to: "/app/security", label: "Security", icon: ShieldIcon },
 ];
@@ -58,6 +63,57 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         );
       })}
     </ul>
+  );
+}
+
+function BusinessSwitcher() {
+  const { businesses, selectedBusinessId, setSelectedBusinessId, isPending } =
+    useBusinessSelection();
+
+  if (isPending) {
+    return (
+      <div className="mb-3 px-1">
+        <p className="text-[11px] font-medium tracking-[0.1em] text-muted uppercase">Business</p>
+        <p className="mt-1 text-sm text-muted">Loading…</p>
+      </div>
+    );
+  }
+
+  if (businesses.length === 0) {
+    return (
+      <div className="mb-3 px-1">
+        <p className="text-[11px] font-medium tracking-[0.1em] text-muted uppercase">Business</p>
+        <NavLink
+          to="/app/business"
+          className="mt-1 block text-sm font-medium text-accent hover:underline"
+        >
+          Create a business
+        </NavLink>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mb-3 px-1">
+      <label
+        htmlFor="active-business"
+        className="text-[11px] font-medium tracking-[0.1em] text-muted uppercase"
+      >
+        Business
+      </label>
+      <select
+        id="active-business"
+        value={selectedBusinessId ?? ""}
+        onChange={(event) => setSelectedBusinessId(event.target.value)}
+        className="mt-1 h-9 w-full rounded-md border border-line-strong bg-surface px-2 text-sm text-ink"
+      >
+        {businesses.map((business) => (
+          <option key={business.id} value={business.id}>
+            {business.name}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }
 
@@ -145,11 +201,12 @@ export function AppLayout() {
           <Logo to="/app" />
         </div>
         <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 py-4">
+          <BusinessSwitcher />
           <NavItems />
         </nav>
         <div className="border-t border-line p-3">
           <UserCard onSignOut={handleSignOut} />
-          <p className="mt-2 px-1 text-[11px] text-muted">Phase One · Foundation</p>
+          <p className="mt-2 px-1 text-[11px] text-muted">Phase Two · QDay testnet</p>
         </div>
       </aside>
 
@@ -197,6 +254,7 @@ export function AppLayout() {
               </button>
             </div>
             <nav aria-label="Primary" className="flex-1 overflow-y-auto px-3 py-4">
+              <BusinessSwitcher />
               <NavItems onNavigate={() => setDrawerPath(null)} />
             </nav>
             <div className="border-t border-line p-3">

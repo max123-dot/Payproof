@@ -15,3 +15,14 @@ export const prisma = new PrismaClient({
   adapter,
   log: env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
 });
+
+let disconnectPromise: Promise<void> | null = null;
+
+/**
+ * Disconnects the client and its pg pool exactly once. A second call returns
+ * the same promise instead of touching an already-ended pool.
+ */
+export function disconnectPrisma(): Promise<void> {
+  disconnectPromise ??= prisma.$disconnect();
+  return disconnectPromise;
+}

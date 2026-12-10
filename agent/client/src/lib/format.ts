@@ -81,3 +81,23 @@ export function describeDevice(userAgent: string | null): string {
 
   return `${browser} on ${platform}`;
 }
+
+/** Renders a base-unit integer string as a human token amount. */
+export function formatTokenAmount(baseUnits: string, decimals: number): string {
+  try {
+    const value = BigInt(baseUnits);
+    const divisor = 10n ** BigInt(decimals);
+    const whole = value / divisor;
+    const fraction = value % divisor;
+    if (fraction === 0n) return whole.toString();
+    const padded = fraction.toString().padStart(decimals, "0").replace(/0+$/, "");
+    return `${whole}.${padded}`;
+  } catch {
+    return baseUnits;
+  }
+}
+
+export function shortenHash(hash: string, head = 8, tail = 6): string {
+  if (hash.length <= head + tail + 1) return hash;
+  return `${hash.slice(0, head)}…${hash.slice(-tail)}`;
+}
