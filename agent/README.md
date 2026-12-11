@@ -6,6 +6,8 @@ Phase One built the foundation: trustworthy accounts, business identities, role-
 
 **Stack:** React 19 + TypeScript + Vite + Tailwind 4 + React Router + TanStack Query + React Hook Form + Zod 4 (client) · Node 22+ + Express 5 + Prisma 7 + PostgreSQL 17 (server) · viem (server-side chain reads and client-side ABI encoding) · npm workspaces (`shared`, `server`, `client`).
 
+![PayProof landing page](docs/images/landing.png)
+
 ---
 
 ## Prerequisites
@@ -126,6 +128,10 @@ A complete demo script (storyboard, narration, captions, safety rules) is in
 link a merchant wallet, create an invoice, open its public link in a second browser profile with
 a funded customer wallet, pay the exact amount in tUSD8, then watch the invoice become PAID in
 PayProof and the transfer appear on QDay Explorer.
+
+| Public invoice: awaiting payment                               | Sign in                           |
+| -------------------------------------------------------------- | --------------------------------- |
+| ![Public invoice payment page](docs/images/verify-invoice.png) | ![Sign in](docs/images/login.png) |
 
 ## Scripts
 
